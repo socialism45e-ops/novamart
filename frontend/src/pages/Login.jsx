@@ -1,31 +1,70 @@
 
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+
 import Navbar from "../components/Navbar.jsx";
 import Footer from "../components/Footer.jsx";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
+
+
+const API_URL = (
+  import.meta.env.VITE_API_URL || "http://localhost:8000/api"
+).replace(/\/+$/, "");
+
+function getCookie(name) {
+  const cookies = document.cookie.split(";");
+
+  for (const cookie of cookies) {
+    const [key, ...value] = cookie.trim().split("=");
+
+    if (key === name) {
+      return decodeURIComponent(value.join("="));
+    }
+  }
+
+  return "";
+}
+
+async function readResponse(response) {
+  const text = await response.text();
+
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(
+      `The server returned an invalid response (${response.status}).`
+    );
+  }
+}
 
 function Login() {
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
+
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // ====================================================
+  // CUSTOMER LOGIN
+  // ====================================================
 
   const handleLogin = async (e) => {
     e.preventDefault();
     setError("");
 
-    if (!email || !password) {
-      setError("Please enter your email and password.");
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanEmail || !password) {
+      setError("Please enter your email address and password.");
       return;
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setError("Please enter a valid email address.");
       return;
     }
@@ -33,128 +72,319 @@ function Login() {
     setLoading(true);
 
     try {
+      // STEP 1: GET CSRF TOKEN
+
       const csrfResponse = await fetch(`${API_URL}/auth/csrf/`, {
+        method: "GET",
         credentials: "include",
+        headers: {
+          Accept: "application/json"
+        }
       });
 
+      const csrfData = await readResponse(csrfResponse);
+
       if (!csrfResponse.ok) {
-        throw new Error("Unable to initialize secure login.");
+        throw new Error(
+          csrfData.error ||
+          csrfData.message ||
+          `Unable to initialize secure login (${csrfResponse.status}).`
+        );
       }
 
-      const csrfData = await csrfResponse.json();
+      const csrfToken =
+        csrfData.csrfToken ||
+        csrfData.csrf_token ||
+        getCookie("csrftoken");
+
+      if (!csrfToken || typeof csrfToken !== "string") {
+        throw new Error(
+          "Security token unavailable. Please refresh the page and try again."
+        );
+      }
+
+      // STEP 2: CUSTOMER LOGIN
 
       const response = await fetch(`${API_URL}/auth/customer-login/`, {
         method: "POST",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          "X-CSRFToken": csrfData.csrfToken,
+          Accept: "application/json",
+          "X-CSRFToken": csrfToken
         },
         body: JSON.stringify({
-          email,
+          email: cleanEmail,
           password,
-          rememberMe,
-        }),
+          rememberMe
+        })
       });
 
-      const data = await response.json();
+      const data = await readResponse(response);
 
       if (!response.ok) {
-        throw new Error(data.error || "Login failed.");
+        if (response.status === 403) {
+          throw new Error(
+            data.error ||
+            "Security verification failed. Please refresh and try again."
+          );
+        }
+
+        throw new Error(
+          data.error ||
+          data.message ||
+          `Login failed (${response.status}).`
+        );
       }
 
-      alert(`Welcome back, ${data.customer.fullName}!`);
-      navigate("/");
+      // STEP 3: VERIFY CUSTOMER
+
+      if (!data.customer) {
+        throw new Error(
+          data.error ||
+          data.message ||
+          "Login succeeded, but customer information was not returned."
+        );
+      }
+
+      // STEP 4: LOGIN SUCCESS
+
+      navigate("/", { replace: true });
+
     } catch (err) {
-      setError(err.message || "Unable to connect to the server.");
+      console.error("NovaMart customer login error:", err);
+
+      setError(
+        err.message || "Unable to connect to the server. Please try again."
+      );
     } finally {
       setLoading(false);
     }
   };
 
+  // ====================================================
+  // PAGE
+  // ====================================================
+
   return (
     <>
       <Navbar />
 
-      <section className="login-section">
-        <div className="container">
-          <div className="login-card">
-            <div className="login-logo">
-              <h2>NovaMart<span>.</span></h2>
-              <p>Welcome back! Please login to your account.</p>
+      <main className="nm-login-page">
+
+        <div className="nm-login-decoration nm-login-decoration-one" />
+        <div className="nm-login-decoration nm-login-decoration-two" />
+
+        <div className="nm-login-layout">
+
+          {/* LEFT INFORMATION PANEL */}
+
+          <section className="nm-login-intro">
+
+            <div className="nm-login-brand">
+              NovaMart<span>.</span>
             </div>
 
-            <form onSubmit={handleLogin}>
-              <div className="mb-3">
-                <label className="form-label">Email Address</label>
-                <input
-                  type="email"
-                  className="form-control"
-                  placeholder="Enter your email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
+            <span className="nm-login-eyebrow">
+              YOUR EVERYDAY SHOPPING DESTINATION
+            </span>
+
+            <h1>
+              Everything you need,
+              <span> just a login away.</span>
+            </h1>
+
+            <p>
+              Sign in to discover your favourite products, manage your
+              orders and enjoy a convenient shopping experience.
+            </p>
+
+            <div className="nm-login-features">
+              <div>
+                <span>🛍️</span>
+                <p>
+                  <strong>Explore products</strong>
+                  <small>Discover products across categories</small>
+                </p>
               </div>
 
-              <div className="mb-3">
-                <label className="form-label">Password</label>
+              <div>
+                <span>📦</span>
+                <p>
+                  <strong>Track your orders</strong>
+                  <small>Keep your shopping organised</small>
+                </p>
+              </div>
 
-                <div className="password-wrapper">
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    className="form-control"
-                    placeholder="Enter your password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
+              <div>
+                <span>❤️</span>
+                <p>
+                  <strong>Your shopping account</strong>
+                  <small>Access your account and wishlist</small>
+                </p>
+              </div>
+            </div>
 
-                  <button
-                    type="button"
-                    className="password-toggle"
-                    onClick={() => setShowPassword(!showPassword)}
-                  >
-                    {showPassword ? "Hide" : "Show"}
-                  </button>
+            <div className="nm-login-bottom-note">
+              A better way to shop, every day.
+            </div>
+
+          </section>
+
+          {/* LOGIN FORM */}
+
+          <section className="nm-login-form-panel">
+
+            <div className="nm-login-card">
+
+              <div className="nm-login-card-heading">
+                <div className="nm-login-icon">👋</div>
+
+                <span className="nm-login-small-label">
+                  WELCOME BACK
+                </span>
+
+                <h2>Sign in to NovaMart</h2>
+
+                <p>
+                  Enter your details to access your account.
+                </p>
+              </div>
+
+              <form onSubmit={handleLogin}>
+
+                {/* EMAIL */}
+
+                <div className="nm-form-group">
+                  <label htmlFor="login-email">
+                    Email Address
+                  </label>
+
+                  <div className="nm-input-wrapper">
+                    <span className="nm-input-icon">✉</span>
+
+                    <input
+                      id="login-email"
+                      type="email"
+                      placeholder="you@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      autoComplete="email"
+                      required
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className="login-options">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                  />
-                  Remember me
-                </label>
+                {/* PASSWORD */}
 
-                <Link to="/forgot-password">
-                  Forgot password?
+                <div className="nm-form-group">
+                  <div className="nm-password-heading">
+                    <label htmlFor="login-password">
+                      Password
+                    </label>
+
+                    <Link to="/forgot-password">
+                      Forgot password?
+                    </Link>
+                  </div>
+
+                  <div className="nm-input-wrapper">
+                    <span className="nm-input-icon">🔒</span>
+
+                    <input
+                      id="login-password"
+                      type={showPassword ? "text" : "password"}
+                      placeholder="Enter your password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      autoComplete="current-password"
+                      required
+                    />
+
+                    <button
+                      type="button"
+                      className="nm-password-toggle"
+                      onClick={() =>
+                        setShowPassword((previous) => !previous)
+                      }
+                      aria-label={
+                        showPassword ? "Hide password" : "Show password"
+                      }
+                    >
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                </div>
+
+                {/* REMEMBER ME */}
+
+                <div className="nm-login-options">
+                  <label className="nm-remember-label">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                    />
+
+                    <span>Remember me</span>
+                  </label>
+                </div>
+
+                {/* ERROR */}
+
+                {error && (
+                  <div className="nm-login-error" role="alert">
+                    <span>!</span>
+                    <p>{error}</p>
+                  </div>
+                )}
+
+                {/* SUBMIT */}
+
+                <button
+                  type="submit"
+                  className="nm-login-submit"
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <>
+                      <span className="nm-login-spinner" />
+                      Signing you in...
+                    </>
+                  ) : (
+                    <>
+                      Sign In <span>→</span>
+                    </>
+                  )}
+                </button>
+
+              </form>
+
+              {/* REGISTER */}
+
+              <div className="nm-register-prompt">
+                Don't have an account?
+
+                <Link to="/register">
+                  Create Account
                 </Link>
               </div>
 
-              {error && (
-                <div className="alert alert-danger">
-                  {error}
-                </div>
-              )}
+              <div className="nm-login-divider">
+                <span>SECURE CUSTOMER ACCESS</span>
+              </div>
 
-              <button
-                type="submit"
-                className="btn btn-primary w-100 login-button"
-                disabled={loading}
-              >
-                {loading ? "Logging in..." : "Login"}
-              </button>
-            </form>
+              <p className="nm-login-privacy">
+                Your account information is protected by secure login
+                verification.
+              </p>
 
-            <div className="register-link">
-              Don't have an account?{" "}
-              <Link to="/register">Create Account</Link>
             </div>
-          </div>
+
+          </section>
+
         </div>
-      </section>
+      </main>
 
       <Footer />
     </>

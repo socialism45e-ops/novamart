@@ -1,12 +1,55 @@
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import {
+  UserRound,
+  Mail,
+  Phone,
+  MapPin,
+  Map,
+  Building2,
+  Hash,
+  Package,
+  Heart,
+  ShoppingCart,
+  Edit3,
+  Save,
+  X,
+  ShieldCheck,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  ArrowRight
+} from "lucide-react";
 
 import Navbar from "../components/Navbar.jsx";
 import Footer from "../components/Footer.jsx";
 
-const API_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:8000/api";
+const API_URL = (
+  import.meta.env.VITE_API_URL || "http://localhost:8000/api"
+).replace(/\/+$/, "");
+
+const EMPTY_PROFILE = {
+  fullName: "",
+  email: "",
+  mobile: "",
+  address: "",
+  city: "",
+  state: "",
+  pincode: ""
+};
+
+async function readResponse(response) {
+  const text = await response.text();
+
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(
+      `Unexpected server response (${response.status}). Please try again.`
+    );
+  }
+}
 
 function getCookie(name) {
   const cookies = document.cookie.split(";");
@@ -22,44 +65,71 @@ function getCookie(name) {
   return "";
 }
 
+async function getCSRFToken() {
+  const response = await fetch(`${API_URL}/auth/csrf/`, {
+    method: "GET",
+    credentials: "include",
+    headers: { Accept: "application/json" }
+  });
+
+  const data = await readResponse(response);
+
+  if (!response.ok) {
+    throw new Error(data.error || "Unable to initialize security verification.");
+  }
+
+  const token =
+    data.csrfToken ||
+    data.csrf_token ||
+    getCookie("csrftoken");
+
+  if (!token) {
+    throw new Error(
+      "Security token missing. Please refresh the page and try again."
+    );
+  }
+
+  return token;
+}
+
+function formatInitials(name) {
+  return (
+    String(name || "Customer")
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || "")
+      .join("") || "C"
+  );
+}
+
 function Profile() {
+  const [profile, setProfile] = useState(EMPTY_PROFILE);
+  const [originalProfile, setOriginalProfile] = useState(EMPTY_PROFILE);
+
   const [isEditing, setIsEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  const [profile, setProfile] = useState({
-    fullName: "",
-    email: "",
-    mobile: "",
-    address: "",
-    city: "",
-    state: "",
-    pincode: ""
-  });
-
-  useEffect(() => {
-    loadProfile();
-  }, []);
-
-  const loadProfile = async () => {
+  const loadProfile = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
+      setMessage("");
 
       const response = await fetch(
         `${API_URL}/auth/customer-status/`,
         {
           method: "GET",
           credentials: "include",
-          headers: {
-            Accept: "application/json"
-          }
+          headers: { Accept: "application/json" }
         }
       );
 
-      const data = await response.json();
+      const data = await readResponse(response);
 
       if (!response.ok || !data.authenticated) {
         throw new Error(
@@ -67,83 +137,98 @@ function Profile() {
         );
       }
 
-      setProfile({
-        fullName: data.customer?.fullName || "",
-        email: data.customer?.email || "",
-        mobile: data.customer?.mobile || "",
-        address: data.customer?.address || "",
-        city: data.customer?.city || "",
-        state: data.customer?.state || "",
-        pincode: data.customer?.pincode || ""
-      });
+      const customer = data.customer || {};
+
+      const loadedProfile = {
+        fullName: customer.fullName || customer.name || "",
+        email: customer.email || "",
+        mobile: customer.mobile || customer.phone || "",
+        address: customer.address || "",
+        city: customer.city || "",
+        state: customer.state || "",
+        pincode: customer.pincode || ""
+      };
+
+      setProfile(loadedProfile);
+      setOriginalProfile(loadedProfile);
     } catch (err) {
       console.error("Profile loading error:", err);
       setError(err.message || "Unable to load your profile.");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const handleChange = (e) => {
+  useEffect(() => {
+    loadProfile();
+  }, [loadProfile]);
+
+  const handleChange = (event) => {
+    const { name, value } = event.target;
+
     setProfile((previous) => ({
       ...previous,
-      [e.target.name]: e.target.value
+      [name]: value
     }));
-  };
-
-  const handleSave = async (e) => {
-    e.preventDefault();
 
     setMessage("");
     setError("");
+  };
 
-    if (
-      !profile.fullName.trim() ||
-      !profile.email.trim() ||
-      !profile.mobile.trim()
-    ) {
-      setError("Please fill in your name, email and mobile number.");
-      return;
+  const validateProfile = () => {
+    if (!profile.fullName.trim()) {
+      return "Please enter your full name.";
+    }
+
+    if (!profile.email.trim()) {
+      return "Please enter your email address.";
     }
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email.trim())) {
-      setError("Please enter a valid email address.");
-      return;
+      return "Please enter a valid email address.";
     }
 
     if (!/^[6-9]\d{9}$/.test(profile.mobile.trim())) {
-      setError("Please enter a valid 10-digit mobile number.");
-      return;
+      return "Please enter a valid 10-digit Indian mobile number.";
     }
 
     if (
       profile.pincode.trim() &&
       !/^\d{6}$/.test(profile.pincode.trim())
     ) {
-      setError("Please enter a valid 6-digit PIN code.");
+      return "Please enter a valid 6-digit PIN code.";
+    }
+
+    return "";
+  };
+
+  const handleSave = async (event) => {
+    event.preventDefault();
+
+    setMessage("");
+    setError("");
+
+    const validationError = validateProfile();
+
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
     try {
       setSaving(true);
 
-      const csrfResponse = await fetch(
-        `${API_URL}/auth/csrf/`,
-        {
-          method: "GET",
-          credentials: "include"
-        }
-      );
+      const csrfToken = await getCSRFToken();
 
-      if (!csrfResponse.ok) {
-        throw new Error("Unable to verify your session. Please try again.");
-      }
-
-      const csrfToken = getCookie("csrftoken");
-
-      if (!csrfToken) {
-        throw new Error("Security token missing. Please refresh and try again.");
-      }
+      const payload = {
+        fullName: profile.fullName.trim(),
+        email: profile.email.trim().toLowerCase(),
+        mobile: profile.mobile.trim(),
+        address: profile.address.trim(),
+        city: profile.city.trim(),
+        state: profile.state.trim(),
+        pincode: profile.pincode.trim()
+      };
 
       const response = await fetch(
         `${API_URL}/auth/customer-profile-update/`,
@@ -152,36 +237,35 @@ function Profile() {
           credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            "X-CSRFToken": csrfToken,
-            Accept: "application/json"
+            Accept: "application/json",
+            "X-CSRFToken": csrfToken
           },
-          body: JSON.stringify({
-            fullName: profile.fullName.trim(),
-            email: profile.email.trim(),
-            mobile: profile.mobile.trim(),
-            address: profile.address.trim(),
-            city: profile.city.trim(),
-            state: profile.state.trim(),
-            pincode: profile.pincode.trim()
-          })
+          body: JSON.stringify(payload)
         }
       );
 
-      const data = await response.json();
+      const data = await readResponse(response);
 
       if (!response.ok) {
         throw new Error(
-          data.error || "Unable to update your profile."
+          data.error || data.message || "Unable to update your profile."
         );
       }
 
-      setProfile((previous) => ({
-        ...previous,
-        ...data.customer
-      }));
+      // Use the submitted values as the fallback if the API
+      // returns only a partial customer object.
+      const updatedProfile = {
+        ...payload,
+        ...(data.customer || {})
+      };
 
+      setProfile(updatedProfile);
+      setOriginalProfile(updatedProfile);
       setIsEditing(false);
-      setMessage("Your profile has been updated successfully!");
+
+      setMessage(
+        data.message || "Your profile has been updated successfully!"
+      );
     } catch (err) {
       console.error("Profile update error:", err);
       setError(err.message || "Unable to save your profile.");
@@ -190,230 +274,338 @@ function Profile() {
     }
   };
 
-  const handleCancel = async () => {
+  const handleCancel = () => {
+    setProfile(originalProfile);
     setIsEditing(false);
     setMessage("");
     setError("");
-    await loadProfile();
   };
+
+  const inputFields = [
+    {
+      name: "fullName",
+      label: "Full Name",
+      placeholder: "Enter your full name",
+      icon: UserRound,
+      type: "text",
+      required: true
+    },
+    {
+      name: "email",
+      label: "Email Address",
+      placeholder: "Enter your email",
+      icon: Mail,
+      type: "email",
+      required: true
+    },
+    {
+      name: "mobile",
+      label: "Mobile Number",
+      placeholder: "10-digit mobile number",
+      icon: Phone,
+      type: "tel",
+      maxLength: 10,
+      required: true
+    },
+    {
+      name: "pincode",
+      label: "PIN Code",
+      placeholder: "6-digit PIN code",
+      icon: Hash,
+      type: "text",
+      maxLength: 6
+    },
+    {
+      name: "city",
+      label: "City",
+      placeholder: "Enter your city",
+      icon: Building2,
+      type: "text"
+    },
+    {
+      name: "state",
+      label: "State",
+      placeholder: "Enter your state",
+      icon: Map,
+      type: "text"
+    }
+  ];
 
   return (
     <>
       <Navbar />
 
-      <section className="profile-header">
-        <div className="container">
-          <h1>My Profile</h1>
-          <p>Manage your NovaMart account information.</p>
-        </div>
-      </section>
+      <main className="nm-profile">
+        <section className="nm-profile-hero">
+          <div className="container nm-profile-hero-inner">
+            <div>
+              <span className="nm-eyebrow">
+                NOVAMART ACCOUNT
+              </span>
 
-      <section className="section-padding">
-        <div className="container">
+              <h1>My Profile</h1>
 
+              <p>
+                Manage your personal details and delivery information
+                from one convenient place.
+              </p>
+            </div>
+
+            <div className="nm-hero-icon">
+              <UserRound size={48} strokeWidth={1.4} />
+            </div>
+          </div>
+        </section>
+
+        <section className="container nm-profile-content">
           {loading ? (
-            <div className="alert alert-info">
-              Loading your profile...
+            <div className="nm-state-card">
+              <RefreshCw className="nm-spin" size={30} />
+              <h3>Loading your profile</h3>
+              <p>Please wait while we retrieve your account information.</p>
             </div>
           ) : error && !profile.fullName ? (
-            <div className="alert alert-danger">
-              {error}
-              <div className="mt-3">
-                <button
-                  className="btn btn-primary"
-                  onClick={loadProfile}
-                >
-                  Try Again
-                </button>
-              </div>
+            <div className="nm-state-card nm-error-state">
+              <AlertCircle size={38} />
+              <h3>Unable to load your profile</h3>
+              <p>{error}</p>
+
+              <button
+                type="button"
+                className="nm-primary-btn"
+                onClick={loadProfile}
+              >
+                <RefreshCw size={17} />
+                Try Again
+              </button>
+
+              <Link to="/login" className="nm-secondary-link">
+                Go to Login <ArrowRight size={16} />
+              </Link>
             </div>
           ) : (
             <div className="row g-4">
-
+              {/* PROFILE SIDEBAR */}
               <div className="col-lg-4">
-                <div className="profile-sidebar">
-                  <div className="profile-avatar">👤</div>
+                <aside className="nm-profile-sidebar">
+                  <div className="nm-user-card">
+                    <div className="nm-avatar">
+                      {formatInitials(profile.fullName)}
+                    </div>
 
-                  <h4>{profile.fullName}</h4>
-                  <p>{profile.email}</p>
+                    <h2>{profile.fullName || "Customer"}</h2>
 
-                  <hr />
+                    <p>
+                      <Mail size={15} />
+                      {profile.email}
+                    </p>
 
-                  <Link to="/profile" className="profile-menu active">
-                    👤 My Profile
-                  </Link>
+                    <span className="nm-member-badge">
+                      <ShieldCheck size={15} />
+                      NovaMart Member
+                    </span>
+                  </div>
 
-                  <Link to="/orders" className="profile-menu">
-                    📦 My Orders
-                  </Link>
+                  <div className="nm-sidebar-links">
+                    <Link to="/profile" className="nm-side-link active">
+                      <UserRound size={19} />
+                      <span>My Profile</span>
+                      <ArrowRight size={16} className="nm-link-arrow" />
+                    </Link>
 
-                  <Link to="/wishlist" className="profile-menu">
-                    ❤️ My Wishlist
-                  </Link>
+                    <Link to="/orders" className="nm-side-link">
+                      <Package size={19} />
+                      <span>My Orders</span>
+                      <ArrowRight size={16} className="nm-link-arrow" />
+                    </Link>
 
-                  <Link to="/cart" className="profile-menu">
-                    🛒 My Cart
-                  </Link>
-                </div>
+                    <Link to="/wishlist" className="nm-side-link">
+                      <Heart size={19} />
+                      <span>My Wishlist</span>
+                      <ArrowRight size={16} className="nm-link-arrow" />
+                    </Link>
+
+                    <Link to="/cart" className="nm-side-link">
+                      <ShoppingCart size={19} />
+                      <span>My Cart</span>
+                      <ArrowRight size={16} className="nm-link-arrow" />
+                    </Link>
+                  </div>
+
+                  <div className="nm-sidebar-help">
+                    <ShieldCheck size={23} />
+                    <div>
+                      <strong>Your details are secure</strong>
+                      <p>Your account information is protected.</p>
+                    </div>
+                  </div>
+                </aside>
               </div>
 
+              {/* PROFILE FORM */}
               <div className="col-lg-8">
-                <div className="profile-details">
-
-                  <div className="profile-title-row">
+                <section className="nm-profile-panel">
+                  <div className="nm-panel-heading">
                     <div>
-                      <h3>Personal Information</h3>
-                      <p>View your account details.</p>
+                      <span className="nm-panel-eyebrow">
+                        ACCOUNT SETTINGS
+                      </span>
+
+                      <h2>Personal Information</h2>
+
+                      <p>
+                        Keep your information accurate for a smoother
+                        shopping and delivery experience.
+                      </p>
                     </div>
 
                     {!isEditing && (
                       <button
-                        className="btn btn-outline-primary"
+                        type="button"
+                        className="nm-edit-btn"
                         onClick={() => {
                           setIsEditing(true);
                           setMessage("");
                           setError("");
                         }}
                       >
+                        <Edit3 size={17} />
                         Edit Profile
                       </button>
                     )}
                   </div>
 
+                  <div className="nm-panel-divider" />
+
+                  {message && (
+                    <div className="nm-alert nm-success">
+                      <CheckCircle2 size={19} />
+                      {message}
+                    </div>
+                  )}
+
+                  {error && (
+                    <div className="nm-alert nm-danger">
+                      <AlertCircle size={19} />
+                      {error}
+                    </div>
+                  )}
+
                   <form onSubmit={handleSave}>
-                    <div className="row">
+                    <div className="row g-4">
+                      {inputFields.map((field) => {
+                        const Icon = field.icon;
 
-                      <div className="col-md-6 mb-3">
-                        <label className="form-label">Full Name</label>
-                        <input
-                          type="text"
-                          name="fullName"
-                          className="form-control"
-                          value={profile.fullName}
-                          onChange={handleChange}
-                          disabled={!isEditing || saving}
-                        />
+                        return (
+                          <div className="col-md-6" key={field.name}>
+                            <label
+                              className="nm-field-label"
+                              htmlFor={`profile-${field.name}`}
+                            >
+                              {field.label}
+                              {field.required && (
+                                <span className="nm-required"> *</span>
+                              )}
+                            </label>
+
+                            <div className="nm-input-wrap">
+                              <Icon size={18} />
+
+                              <input
+                                id={`profile-${field.name}`}
+                                type={field.type}
+                                name={field.name}
+                                value={profile[field.name]}
+                                placeholder={field.placeholder}
+                                maxLength={field.maxLength}
+                                onChange={handleChange}
+                                disabled={!isEditing || saving}
+                                required={field.required}
+                                autoComplete={
+                                  field.name === "fullName"
+                                    ? "name"
+                                    : field.name === "email"
+                                    ? "email"
+                                    : field.name === "mobile"
+                                    ? "tel"
+                                    : "off"
+                                }
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      <div className="col-12">
+                        <label
+                          className="nm-field-label"
+                          htmlFor="profile-address"
+                        >
+                          Delivery Address
+                        </label>
+
+                        <div className="nm-input-wrap nm-textarea-wrap">
+                          <MapPin size={18} />
+
+                          <textarea
+                            id="profile-address"
+                            name="address"
+                            rows="4"
+                            value={profile.address}
+                            onChange={handleChange}
+                            placeholder="Enter your complete delivery address"
+                            disabled={!isEditing || saving}
+                          />
+                        </div>
                       </div>
-
-                      <div className="col-md-6 mb-3">
-                        <label className="form-label">Email Address</label>
-                        <input
-                          type="email"
-                          name="email"
-                          className="form-control"
-                          value={profile.email}
-                          onChange={handleChange}
-                          disabled={!isEditing || saving}
-                        />
-                      </div>
-
-                      <div className="col-md-6 mb-3">
-                        <label className="form-label">Mobile Number</label>
-                        <input
-                          type="tel"
-                          name="mobile"
-                          maxLength="10"
-                          className="form-control"
-                          value={profile.mobile}
-                          onChange={handleChange}
-                          disabled={!isEditing || saving}
-                        />
-                      </div>
-
-                      <div className="col-md-6 mb-3">
-                        <label className="form-label">PIN Code</label>
-                        <input
-                          type="text"
-                          name="pincode"
-                          maxLength="6"
-                          className="form-control"
-                          value={profile.pincode}
-                          onChange={handleChange}
-                          disabled={!isEditing || saving}
-                        />
-                      </div>
-
-                      <div className="col-12 mb-3">
-                        <label className="form-label">Delivery Address</label>
-                        <textarea
-                          name="address"
-                          className="form-control"
-                          rows="3"
-                          value={profile.address}
-                          onChange={handleChange}
-                          disabled={!isEditing || saving}
-                        />
-                      </div>
-
-                      <div className="col-md-6 mb-3">
-                        <label className="form-label">City</label>
-                        <input
-                          type="text"
-                          name="city"
-                          className="form-control"
-                          value={profile.city}
-                          onChange={handleChange}
-                          disabled={!isEditing || saving}
-                        />
-                      </div>
-
-                      <div className="col-md-6 mb-3">
-                        <label className="form-label">State</label>
-                        <input
-                          type="text"
-                          name="state"
-                          className="form-control"
-                          value={profile.state}
-                          onChange={handleChange}
-                          disabled={!isEditing || saving}
-                        />
-                      </div>
-
                     </div>
 
-                    {message && (
-                      <div className="alert alert-success">
-                        {message}
-                      </div>
-                    )}
-
-                    {error && (
-                      <div className="alert alert-danger">
-                        {error}
-                      </div>
-                    )}
-
                     {isEditing && (
-                      <div className="profile-actions">
-
+                      <div className="nm-form-actions">
                         <button
                           type="submit"
-                          className="btn btn-primary"
+                          className="nm-primary-btn"
                           disabled={saving}
                         >
-                          {saving ? "Saving..." : "Save Changes"}
+                          {saving ? (
+                            <>
+                              <RefreshCw className="nm-spin" size={17} />
+                              Saving...
+                            </>
+                          ) : (
+                            <>
+                              <Save size={17} />
+                              Save Changes
+                            </>
+                          )}
                         </button>
 
                         <button
                           type="button"
-                          className="btn btn-outline-secondary"
+                          className="nm-cancel-btn"
                           onClick={handleCancel}
                           disabled={saving}
                         >
+                          <X size={17} />
                           Cancel
                         </button>
-
                       </div>
                     )}
                   </form>
 
-                </div>
+                  {!isEditing && (
+                    <div className="nm-form-footer">
+                      <ShieldCheck size={18} />
+                      Your personal information is used to manage
+                      your NovaMart orders.
+                    </div>
+                  )}
+                </section>
               </div>
-
             </div>
           )}
-        </div>
-      </section>
+        </section>
+      </main>
 
       <Footer />
     </>

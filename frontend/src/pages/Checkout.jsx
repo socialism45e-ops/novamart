@@ -6,8 +6,12 @@ import Navbar from "../components/Navbar.jsx";
 import Footer from "../components/Footer.jsx";
 import { useCart } from "../context/CartContext.jsx";
 
+const API_URL = (
+  import.meta.env.VITE_API_URL || "http://localhost:8000/api"
+).replace(/\/+$/, "");
+
 function Checkout() {
-  const { cartItems, cartTotal, clearCart } = useCart();
+  const { cartItems = [], cartTotal = 0, clearCart } = useCart();
 
   const [customer, setCustomer] = useState({
     fullName: "",
@@ -25,7 +29,49 @@ function Checkout() {
   const [error, setError] = useState("");
 
   const shipping = cartTotal >= 999 || cartTotal === 0 ? 0 : 99;
-  const finalTotal = cartTotal + shipping;
+  const finalTotal = Number(cartTotal) + shipping;
+
+  // =====================================================
+  // GET CSRF TOKEN FROM DJANGO
+  // =====================================================
+
+  const getCsrfToken = async () => {
+    const response = await fetch(`${API_URL}/auth/csrf/`, {
+      method: "GET",
+      headers: {
+        Accept: "application/json"
+      },
+      credentials: "include",
+      cache: "no-store"
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    console.log("Checkout CSRF response:", {
+      status: response.status,
+      success: data.success,
+      tokenReceived: Boolean(data.csrfToken),
+      tokenLength: data.csrfToken?.length
+    });
+
+    if (!response.ok) {
+      throw new Error(
+        data.error || "Unable to obtain CSRF token from server."
+      );
+    }
+
+    if (!data.csrfToken) {
+      throw new Error(
+        "CSRF token missing. Check the backend /api/auth/csrf/ endpoint."
+      );
+    }
+
+    return data.csrfToken;
+  };
+
+  // =====================================================
+  // HANDLE FORM INPUTS
+  // =====================================================
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -36,56 +82,165 @@ function Checkout() {
     }));
   };
 
+  // =====================================================
+  // PLACE ORDER
+  // =====================================================
+
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
+
+    if (loading) return;
+
+    setError("");
+
+    if (!API_URL) {
+      setError("API URL is missing. Check your frontend .env file.");
+      return;
+    }
 
     if (cartItems.length === 0) {
       setError("Your cart is empty.");
       return;
     }
 
+    // Validate delivery details
+
+    if (!customer.fullName.trim()) {
+      setError("Please enter your full name.");
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email.trim())) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+
+    if (!/^[6-9]\d{9}$/.test(customer.phone.trim())) {
+      setError("Please enter a valid 10-digit mobile number.");
+      return;
+    }
+
+    if (
+      !customer.address.trim() ||
+      !customer.city.trim() ||
+      !customer.state.trim()
+    ) {
+      setError("Please complete your delivery address.");
+      return;
+    }
+
+    if (!/^\d{6}$/.test(customer.pincode.trim())) {
+      setError("Please enter a valid 6-digit PIN code.");
+      return;
+    }
+
+    // Prepare cart items
+
+    const orderItems = cartItems.map((item) => ({
+      id: String(item.id || item._id || ""),
+      quantity: Number(item.quantity),
+      ...(item.size ? { size: item.size } : {})
+    }));
+
+    // Validate MongoDB ObjectIds
+
+    const invalidItem = orderItems.find(
+      (item) =>
+        !/^[a-fA-F0-9]{24}$/.test(item.id) ||
+        !Number.isInteger(item.quantity) ||
+        item.quantity <= 0
+    );
+
+    if (invalidItem) {
+      console.error("Invalid cart item:", invalidItem);
+
+      setError(
+        "A product in your cart has an invalid ID or quantity. Please remove it and add the product again."
+      );
+
+      return;
+    }
+
     setLoading(true);
-    setError("");
 
     try {
-      const API_URL = import.meta.env.VITE_API_URL;
+      // First obtain the CSRF token and cookie.
+
+      const csrfToken = await getCsrfToken();
+
+      const orderData = {
+        customer: {
+          fullName: customer.fullName.trim(),
+          email: customer.email.trim(),
+          phone: customer.phone.trim(),
+          address: customer.address.trim(),
+          city: customer.city.trim(),
+          state: customer.state.trim(),
+          pincode: customer.pincode.trim(),
+          paymentMethod: customer.paymentMethod
+        },
+        items: orderItems,
+        paymentMethod: customer.paymentMethod
+      };
+
+      console.log("NovaMart order request:", orderData);
+
+      // Submit order with CSRF token.
 
       const response = await fetch(`${API_URL}/orders/`, {
         method: "POST",
         headers: {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-CSRFToken": csrfToken
         },
-        body: JSON.stringify({
-          customer,
-          items: cartItems,
-          paymentMethod: customer.paymentMethod
-        })
+        credentials: "include",
+        body: JSON.stringify(orderData)
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+
+      console.log("NovaMart order response:", data);
 
       if (!response.ok) {
         throw new Error(
           data.error ||
           data.message ||
-          "Unable to place your order. Please try again."
+          data.detail ||
+          `Order failed with status ${response.status}.`
         );
       }
 
       const order = data.order || data;
 
+      if (!order.orderId) {
+        throw new Error(
+          "Order response is missing the order ID. Please check your orders before trying again."
+        );
+      }
+
       setPlacedOrder(order);
       clearCart();
 
     } catch (err) {
-      setError(err.message || "Something went wrong.");
+      console.error("Checkout error:", err);
+
+      setError(
+        err.message || "Unable to place your order. Please try again."
+      );
+
     } finally {
       setLoading(false);
     }
   };
 
-  // Order confirmation screen
+  // =====================================================
+  // ORDER CONFIRMATION SCREEN
+  // =====================================================
+
   if (placedOrder) {
+    const orderCustomer = placedOrder.customer || {};
+
     return (
       <>
         <Navbar />
@@ -112,27 +267,30 @@ function Checkout() {
                 <div>
                   <span>Order Amount</span>
                   <strong>
-                    ₹{Number(placedOrder.total).toLocaleString("en-IN")}
+                    ₹{Number(placedOrder.total || 0).toLocaleString("en-IN")}
                   </strong>
                 </div>
 
                 <div>
                   <span>Payment Method</span>
-                  <strong>{placedOrder.paymentMethod}</strong>
+                  <strong>
+                    {placedOrder.paymentMethod || customer.paymentMethod}
+                  </strong>
                 </div>
 
                 <div>
                   <span>Order Status</span>
-                  <strong>{placedOrder.status}</strong>
+                  <strong>{placedOrder.status || "Pending"}</strong>
                 </div>
               </div>
 
               <p className="success-address">
-                Delivery to: {placedOrder.customer.fullName},{" "}
-                {placedOrder.customer.address},{" "}
-                {placedOrder.customer.city},{" "}
-                {placedOrder.customer.state} -{" "}
-                {placedOrder.customer.pincode}
+                Delivery to:{" "}
+                {orderCustomer.fullName || customer.fullName},{" "}
+                {orderCustomer.address || customer.address},{" "}
+                {orderCustomer.city || customer.city},{" "}
+                {orderCustomer.state || customer.state} -{" "}
+                {orderCustomer.pincode || customer.pincode}
               </p>
 
               <Link to="/shop" className="btn btn-primary">
@@ -146,6 +304,10 @@ function Checkout() {
       </>
     );
   }
+
+  // =====================================================
+  // CHECKOUT PAGE
+  // =====================================================
 
   return (
     <>
@@ -165,8 +327,12 @@ function Checkout() {
           {cartItems.length === 0 ? (
             <div className="empty-cart">
               <div className="empty-cart-icon">🛒</div>
+
               <h2>Your cart is empty</h2>
-              <p>Add some products before proceeding to checkout.</p>
+
+              <p>
+                Add some products before proceeding to checkout.
+              </p>
 
               <Link to="/shop" className="btn btn-primary">
                 Explore Products
@@ -175,7 +341,7 @@ function Checkout() {
           ) : (
             <div className="row g-4">
 
-              {/* Customer Delivery Form */}
+              {/* DELIVERY INFORMATION */}
 
               <div className="col-12 col-lg-7">
                 <div className="checkout-form-card">
@@ -198,8 +364,8 @@ function Checkout() {
                         placeholder="Enter your full name"
                         value={customer.fullName}
                         onChange={handleChange}
-                        required
                         maxLength={80}
+                        required
                       />
                     </div>
 
@@ -232,8 +398,8 @@ function Checkout() {
                             value={customer.phone}
                             onChange={handleChange}
                             pattern="[6-9][0-9]{9}"
-                            title="Enter a valid 10-digit Indian mobile number"
                             maxLength={10}
+                            title="Enter a valid 10-digit Indian mobile number"
                             required
                           />
                         </div>
@@ -324,7 +490,13 @@ function Checkout() {
                     </div>
 
                     {error && (
-                      <p style={{ color: "red", marginBottom: "15px" }}>
+                      <p
+                        role="alert"
+                        style={{
+                          color: "red",
+                          marginBottom: "15px"
+                        }}
+                      >
                         {error}
                       </p>
                     )}
@@ -347,7 +519,7 @@ function Checkout() {
                 </div>
               </div>
 
-              {/* Order Summary */}
+              {/* ORDER SUMMARY */}
 
               <div className="col-12 col-lg-5">
                 <div className="checkout-summary">
@@ -357,12 +529,18 @@ function Checkout() {
                   {cartItems.map((item) => (
                     <div
                       className="checkout-product"
-                      key={`${item.id}-${item.size || "default"}`}
+                      key={`${item.id || item._id}-${item.size || "default"}`}
                     >
-                      <img src={item.image} alt={item.name} />
+                      <img
+                        src={
+                          item.image ||
+                          "https://placehold.co/100x100?text=Product"
+                        }
+                        alt={item.name || "Product"}
+                      />
 
                       <div className="checkout-product-info">
-                        <h5>{item.name}</h5>
+                        <h5>{item.name || "Product"}</h5>
 
                         {item.size && <p>Size: {item.size}</p>}
 
@@ -371,7 +549,8 @@ function Checkout() {
                         <strong>
                           ₹
                           {(
-                            Number(item.price) * item.quantity
+                            Number(item.price || 0) *
+                            Number(item.quantity || 0)
                           ).toLocaleString("en-IN")}
                         </strong>
                       </div>
@@ -381,7 +560,7 @@ function Checkout() {
                   <div className="checkout-total-row">
                     <span>Subtotal</span>
                     <strong>
-                      ₹{cartTotal.toLocaleString("en-IN")}
+                      ₹{Number(cartTotal).toLocaleString("en-IN")}
                     </strong>
                   </div>
 

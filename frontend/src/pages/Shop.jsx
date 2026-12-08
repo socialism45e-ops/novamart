@@ -1,12 +1,27 @@
 
-import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState
+} from "react";
+
+import {
+  useNavigate,
+  useSearchParams,
+  Link
+} from "react-router-dom";
 
 import Navbar from "../components/Navbar.jsx";
 import Footer from "../components/Footer.jsx";
 import ProductCard from "../components/ProductCard.jsx";
 import { useCart } from "../context/CartContext.jsx";
 import shoes from "../data/shoes.js";
+
+
+
+const FALLBACK_IMAGE =
+  "https://placehold.co/600x600?text=NovaMart";
 
 const categoryCards = [
   {
@@ -53,93 +68,165 @@ const categoryCards = [
   }
 ];
 
+function formatProduct(product, source = "api") {
+  const isLocalShoe = source === "local";
+
+  const originalPrice = Number(product.price || 0);
+
+  return {
+    ...product,
+
+    id: product.id ?? product._id,
+
+    // Keep source identity to avoid collisions.
+    productKey: `${source}-${product.id ?? product._id}`,
+
+    name: product.name || product.title || "Product",
+
+    title: product.title || product.name || "Product",
+
+    description: product.description || "",
+
+    image:
+      product.image ||
+      product.thumbnail ||
+      FALLBACK_IMAGE,
+
+    thumbnail:
+      product.thumbnail ||
+      product.image ||
+      FALLBACK_IMAGE,
+
+    // Demo exchange conversion for DummyJSON data only.
+    price: isLocalShoe
+      ? originalPrice
+      : Math.round(originalPrice * 85),
+
+    brand: product.brand || "NovaMart",
+
+    category: product.category || "uncategorized",
+
+    rating: Number(product.rating || 0),
+
+    source
+  };
+}
+
 function Shop() {
   const navigate = useNavigate();
+
   const [searchParams] = useSearchParams();
+
   const { addToCart } = useCart();
 
   const [products, setProducts] = useState([]);
+
   const [search, setSearch] = useState(
     searchParams.get("search") || ""
   );
-  const [selectedCategory, setSelectedCategory] = useState("all");
+
+  const [selectedCategory, setSelectedCategory] =
+    useState("all");
+
   const [sort, setSort] = useState("default");
+
   const [loading, setLoading] = useState(true);
+
   const [error, setError] = useState("");
 
-  // Load products from DummyJSON.
+  const [cartMessage, setCartMessage] = useState("");
+
+  // Keep search synchronized with URL.
   useEffect(() => {
-    let active = true;
+    setSearch(searchParams.get("search") || "");
+  }, [searchParams]);
 
-    async function fetchProducts() {
-      try {
-        setLoading(true);
-        setError("");
+  // Fetch API products.
+  const fetchProducts = useCallback(async (signal) => {
+    try {
+      setLoading(true);
+      setError("");
 
-        const response = await fetch(
-          "https://dummyjson.com/products?limit=100"
+      const response = await fetch(
+        "https://dummyjson.com/products?limit=100",
+        { signal }
+      );
+
+      if (!response.ok) {
+        throw new Error("Unable to load products.");
+      }
+
+      const data = await response.json();
+
+      const apiProducts = Array.isArray(data.products)
+        ? data.products.map((product) =>
+            formatProduct(product, "api")
+          )
+        : [];
+
+      setProducts(apiProducts);
+
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        console.error("Shop products error:", err);
+
+        setError(
+          "Products could not be loaded. Please try again."
         );
-
-        if (!response.ok) {
-          throw new Error("Unable to load products.");
-        }
-
-        const data = await response.json();
-
-        const formattedProducts = data.products.map((product) => ({
-          id: product.id,
-          name: product.title,
-          description: product.description,
-          price: Math.round(product.price * 85),
-          image: product.thumbnail,
-          category: product.category,
-          brand: product.brand || "NovaMart",
-          rating: product.rating
-        }));
-
-        if (active) {
-          setProducts(formattedProducts);
-        }
-      } catch (err) {
-        if (active) {
-          setError("Products could not be loaded. Please try again.");
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
+      }
+    } finally {
+      if (!signal.aborted) {
+        setLoading(false);
       }
     }
-
-    fetchProducts();
-
-    return () => {
-      active = false;
-    };
   }, []);
 
-  // Combine API products with our custom Shoes collection.
+  useEffect(() => {
+    const controller = new AbortController();
+
+    fetchProducts(controller.signal);
+
+    return () => controller.abort();
+  }, [fetchProducts]);
+
+  // Combine local shoes with API products.
   const allProducts = useMemo(() => {
-    return [...shoes, ...products];
+    const localShoes = Array.isArray(shoes)
+      ? shoes.map((product) =>
+          formatProduct(product, "local")
+        )
+      : [];
+
+    return [...localShoes, ...products];
   }, [products]);
 
-  // Search, filter and sort products.
+  // Dynamic category list.
+  const categories = useMemo(() => {
+    const values = allProducts
+      .map((product) => product.category?.toLowerCase())
+      .filter(Boolean);
+
+    return [...new Set(values)].sort();
+  }, [allProducts]);
+
+  // Filter and sort.
   const filteredProducts = useMemo(() => {
     let result = [...allProducts];
 
-    if (search.trim()) {
-      const searchValue = search.toLowerCase();
+    const searchValue = search.trim().toLowerCase();
 
+    if (searchValue) {
       result = result.filter((product) =>
-        `${product.name} ${product.brand || ""} ${product.category || ""}`
+        `${product.name} ${product.brand} ${product.category}`
           .toLowerCase()
           .includes(searchValue)
       );
     }
 
     if (selectedCategory !== "all") {
-      result = result.filter((product) =>
-        product.category?.toLowerCase() === selectedCategory
+      result = result.filter(
+        (product) =>
+          product.category?.toLowerCase() === selectedCategory
       );
     }
 
@@ -148,139 +235,195 @@ function Shop() {
     } else if (sort === "high") {
       result.sort((a, b) => b.price - a.price);
     } else if (sort === "name") {
-      result.sort((a, b) => a.name.localeCompare(b.name));
+      result.sort((a, b) =>
+        a.name.localeCompare(b.name)
+      );
     }
 
     return result;
   }, [allProducts, search, selectedCategory, sort]);
 
-  // Add product to global cart.
+  // Add to global cart.
   const handleAddToCart = (product) => {
+    if (typeof addToCart !== "function") {
+      setCartMessage("Your cart is currently unavailable.");
+      return;
+    }
+
     addToCart(product, 1, null);
-    alert(`${product.name} added to your cart!`);
+
+    setCartMessage(`${product.name} added to your cart.`);
   };
 
-  // Open category collection.
+  // Navigate to category.
   const handleCategoryClick = (category) => {
     navigate(`/category/${category}`);
+  };
+
+  // Clear filters.
+  const clearFilters = () => {
+    setSearch("");
+    setSelectedCategory("all");
+    setSort("default");
+    setCartMessage("");
   };
 
   return (
     <>
       <Navbar />
 
-      <main className="shop-page">
-        <div className="container">
+      <main className="nm-shop-page">
 
-          {/* Shop Hero */}
-          <section className="shop-hero">
-            <div className="shop-hero-content">
-              <span>WELCOME TO NOVAMART</span>
+        {/* HERO */}
+        <section className="nm-shop-hero">
+          <div className="container nm-shop-hero-inner">
+
+            <div className="nm-shop-hero-content">
+
+              <span className="nm-shop-eyebrow">
+                WELCOME TO NOVAMART
+              </span>
 
               <h1>
                 Discover Products.
-                <br />
-                Enjoy Better Shopping.
+                <span> Enjoy Better Shopping.</span>
               </h1>
 
               <p>
-                Explore quality products across different categories
-                at amazing prices.
+                Explore everyday essentials, stylish collections
+                and quality products in one convenient destination.
               </p>
 
-              <Link to="/category/shoes" className="btn btn-primary">
-                Explore Shoes →
-              </Link>
-            </div>
-          </section>
+              <div className="nm-shop-hero-actions">
+                <a href="#nm-shop-categories">
+                  Explore Categories
+                  <span>→</span>
+                </a>
 
-          {/* Categories */}
-          <section className="shop-categories" id="categories">
-            <div className="shop-section-heading">
-              <div>
-                <span>EXPLORE COLLECTIONS</span>
-                <h2>Shop by Category</h2>
+                <a href="#nm-shop-products" className="nm-shop-secondary-link">
+                  View All Products
+                </a>
+              </div>
+
+            </div>
+
+            <div className="nm-shop-hero-art" aria-hidden="true">
+              <div className="nm-shop-art-circle">
+                <span>🛍️</span>
+              </div>
+              <div className="nm-shop-art-label">
+                Your everyday shopping destination
               </div>
             </div>
 
-            <div className="row g-4">
-              {categoryCards.map((item) => (
-                <div
-                  className="col-6 col-md-4 col-lg-3"
-                  key={item.category}
-                >
-                  <button
-                    type="button"
-                    className="shop-category-card"
-                    onClick={() =>
-                      handleCategoryClick(item.category)
-                    }
-                  >
-                    <div className="shop-category-image">
-                      <img
-                        src={item.image}
-                        alt={item.name}
-                        loading="lazy"
-                      />
-                    </div>
+          </div>
+        </section>
 
-                    <div className="shop-category-info">
-                      <h5>{item.name}</h5>
-                      <p>{item.description}</p>
-                      <span>Explore Collection →</span>
-                    </div>
-                  </button>
-                </div>
+        <div className="container nm-shop-container">
+
+          {/* CATEGORY SECTION */}
+          <section
+            className="nm-shop-categories"
+            id="nm-shop-categories"
+          >
+            <div className="nm-shop-section-heading">
+              <div>
+                <span>EXPLORE COLLECTIONS</span>
+                <h2>Shop by Category</h2>
+                <p>
+                  Find exactly what you are looking for.
+                </p>
+              </div>
+            </div>
+
+            <div className="nm-shop-category-grid">
+              {categoryCards.map((item) => (
+                <button
+                  type="button"
+                  className="nm-shop-category-card"
+                  key={item.category}
+                  onClick={() =>
+                    handleCategoryClick(item.category)
+                  }
+                >
+                  <div className="nm-shop-category-image">
+                    <img
+                      src={item.image}
+                      alt={item.name}
+                      loading="lazy"
+                      onError={(e) => {
+                        e.currentTarget.src = FALLBACK_IMAGE;
+                      }}
+                    />
+                  </div>
+
+                  <div className="nm-shop-category-info">
+                    <h3>{item.name}</h3>
+                    <p>{item.description}</p>
+                    <span>Explore Collection →</span>
+                  </div>
+                </button>
               ))}
             </div>
           </section>
 
-          {/* Products */}
-          <section className="shop-products" id="products">
-
-            <div className="shop-section-heading">
+          {/* PRODUCTS SECTION */}
+          <section
+            className="nm-shop-products"
+            id="nm-shop-products"
+          >
+            <div className="nm-shop-section-heading nm-shop-product-heading">
               <div>
-                <span>OUR STORE</span>
+                <span>THE NOVAMART STORE</span>
                 <h2>Explore All Products</h2>
+                <p>
+                  Discover products selected for your everyday needs.
+                </p>
               </div>
 
-              <p>
-                {filteredProducts.length} products found
-              </p>
+              <span className="nm-shop-result-count">
+                {filteredProducts.length} Products
+              </span>
             </div>
 
-            {/* Search and Filters */}
-            <div className="shop-toolbar">
+            {/* TOOLBAR */}
+            <div className="nm-shop-toolbar">
 
-              <input
-                type="search"
-                className="form-control"
-                placeholder="Search products..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+              <div className="nm-shop-search">
+                <span aria-hidden="true">⌕</span>
+
+                <input
+                  type="search"
+                  placeholder="Search products, brands..."
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setCartMessage("");
+                  }}
+                  aria-label="Search products"
+                />
+              </div>
 
               <select
-                className="form-select"
                 value={selectedCategory}
                 onChange={(e) =>
                   setSelectedCategory(e.target.value)
                 }
+                aria-label="Filter by category"
               >
                 <option value="all">All Categories</option>
-                <option value="shoes">Shoes</option>
-                <option value="beauty">Beauty</option>
-                <option value="fragrances">Fragrances</option>
-                <option value="furniture">Furniture</option>
-                <option value="groceries">Groceries</option>
-                <option value="laptops">Laptops</option>
-                <option value="smartphones">Smartphones</option>
+
+                {categories.map((category) => (
+                  <option value={category} key={category}>
+                    {category.replace(/-/g, " ")}
+                  </option>
+                ))}
               </select>
 
               <select
-                className="form-select"
                 value={sort}
                 onChange={(e) => setSort(e.target.value)}
+                aria-label="Sort products"
               >
                 <option value="default">Sort: Default</option>
                 <option value="low">Price: Low to High</option>
@@ -290,78 +433,74 @@ function Shop() {
 
             </div>
 
-            {/* Loading */}
+            {cartMessage && (
+              <p className="nm-shop-cart-message" role="status">
+                ✓ {cartMessage}
+              </p>
+            )}
+
+            {/* LOADING */}
             {loading && (
-              <div className="text-center py-5">
-                <div
-                  className="spinner-border text-primary"
-                  role="status"
-                />
-                <p className="mt-3">Loading products...</p>
+              <div className="nm-shop-loading">
+                <div className="nm-shop-spinner" />
+                <p>Loading NovaMart products...</p>
               </div>
             )}
 
-            {/* Error */}
+            {/* ERROR */}
             {!loading && error && (
-              <div className="text-center py-5">
-                <h4>{error}</h4>
+              <div className="nm-shop-error">
+                <h3>Unable to load products</h3>
+                <p>{error}</p>
+
                 <button
-                  className="btn btn-primary mt-3"
-                  onClick={() => window.location.reload()}
+                  type="button"
+                  onClick={() => {
+                    const controller = new AbortController();
+                    fetchProducts(controller.signal);
+                  }}
                 >
                   Try Again
                 </button>
               </div>
             )}
 
-            {/* Product Grid */}
+            {/* PRODUCT GRID */}
             {!loading && !error && (
-              <div className="row g-4">
+              <div className="nm-shop-product-grid">
                 {filteredProducts.map((product) => (
                   <div
-                    className="col-12 col-sm-6 col-lg-3"
-                    key={`${product.category}-${product.id}`}
+                    className="nm-shop-product-item"
+                    key={product.productKey}
                   >
-                    <div className="shop-product-wrapper">
-                      <Link
-                        to={`/product/${product.id}`}
-                        className="shop-product-image-link"
-                      >
-                        <div className="shop-product-image">
-                          <img
-                            src={product.image}
-                            alt={product.name}
-                            loading="lazy"
-                          />
-                        </div>
-                      </Link>
-
-                      <ProductCard
-                        product={product}
-                        onAddToCart={handleAddToCart}
-                      />
-                    </div>
+                    <ProductCard
+                      product={product}
+                      onAddToCart={handleAddToCart}
+                    />
                   </div>
                 ))}
               </div>
             )}
 
-            {!loading && !error && filteredProducts.length === 0 && (
-              <div className="text-center py-5">
-                <h3>No products found</h3>
-                <p>Try another search or category.</p>
+            {/* EMPTY STATE */}
+            {!loading &&
+              !error &&
+              filteredProducts.length === 0 && (
+                <div className="nm-shop-empty">
+                  <span>⌕</span>
+                  <h3>No Products Found</h3>
+                  <p>
+                    Try another search or choose a different category.
+                  </p>
 
-                <button
-                  className="btn btn-primary"
-                  onClick={() => {
-                    setSearch("");
-                    setSelectedCategory("all");
-                  }}
-                >
-                  Clear Filters
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                  >
+                    Clear Filters
+                  </button>
+                </div>
+              )}
 
           </section>
         </div>

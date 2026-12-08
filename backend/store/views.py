@@ -1,6 +1,7 @@
 
 from datetime import datetime, timezone
 from uuid import uuid4
+from django.http import JsonResponse
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -628,3 +629,21 @@ class OrderListCreateView(APIView):
             },
             status=status.HTTP_201_CREATED
         )
+
+
+
+# --------------------------------------------------
+# NOVAMART HOME
+# --------------------------------------------------
+
+def home_view(request):
+    return JsonResponse({
+        "message": "Welcome to NovaMart API!",
+        "status": "running",
+        "endpoints": {
+            "products": "/api/products/",
+            "categories": "/api/categories/",
+            "orders": "/api/orders/",
+            "admin": "/admin/",
+        }
+    })

@@ -1,9 +1,20 @@
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+
 import Navbar from "../components/Navbar.jsx";
 import Footer from "../components/Footer.jsx";
 import { useCart } from "../context/CartContext.jsx";
+
+
+
+const CATEGORIES = [
+  { category: "mens-shoes", gender: "Men" },
+  { category: "womens-shoes", gender: "Women" }
+];
+
+const FALLBACK_IMAGE =
+  "https://placehold.co/600x600?text=Shoes";
 
 function Shoes() {
   const [products, setProducts] = useState([]);
@@ -12,131 +23,170 @@ function Shoes() {
   const [search, setSearch] = useState("");
   const [gender, setGender] = useState("all");
   const [sort, setSort] = useState("default");
+  const [cartMessage, setCartMessage] = useState("");
 
   const { addToCart } = useCart();
+
+  // Fetch products
+  const loadShoes = useCallback(async (signal) => {
+    try {
+      setLoading(true);
+      setError("");
+
+      const results = await Promise.all(
+        CATEGORIES.map(async (item) => {
+          const response = await fetch(
+            `https://dummyjson.com/products/category/${item.category}`,
+            { signal }
+          );
+
+          if (!response.ok) {
+            throw new Error("Unable to load shoes.");
+          }
+
+          const data = await response.json();
+
+          return (Array.isArray(data.products) ? data.products : [])
+            .map((shoe) => ({
+              ...shoe,
+              gender: item.gender,
+              name: shoe.title,
+              image: shoe.thumbnail,
+              price: Math.round(Number(shoe.price || 0) * 85)
+            }));
+        })
+      );
+
+      setProducts(results.flat());
+
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        console.error("Shoes loading error:", err);
+        setError("Unable to load shoes. Please try again.");
+      }
+    } finally {
+      if (!signal.aborted) {
+        setLoading(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
 
-    async function loadShoes() {
-      try {
-        setLoading(true);
-        setError("");
-
-        const [menResponse, womenResponse] = await Promise.all([
-          fetch(
-            "https://dummyjson.com/products/category/mens-shoes",
-            { signal: controller.signal }
-          ),
-          fetch(
-            "https://dummyjson.com/products/category/womens-shoes",
-            { signal: controller.signal }
-          )
-        ]);
-
-        if (!menResponse.ok || !womenResponse.ok) {
-          throw new Error("Unable to load shoes.");
-        }
-
-        const [menData, womenData] = await Promise.all([
-          menResponse.json(),
-          womenResponse.json()
-        ]);
-
-        const allShoes = [
-          ...menData.products.map((shoe) => ({
-            ...shoe,
-            gender: "men"
-          })),
-          ...womenData.products.map((shoe) => ({
-            ...shoe,
-            gender: "women"
-          }))
-        ];
-
-        setProducts(allShoes);
-      } catch (err) {
-        if (err.name !== "AbortError") {
-          setError(err.message || "Something went wrong.");
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      }
-    }
-
-    loadShoes();
+    loadShoes(controller.signal);
 
     return () => controller.abort();
-  }, []);
+  }, [loadShoes]);
 
+  // Search, gender and sorting
   const filteredShoes = useMemo(() => {
-    let result = products.filter((shoe) => {
-      const searchValue = search.toLowerCase().trim();
+    let result = [...products];
 
-      const matchesSearch =
-        shoe.title?.toLowerCase().includes(searchValue) ||
-        shoe.brand?.toLowerCase().includes(searchValue) ||
-        shoe.category?.toLowerCase().includes(searchValue);
+    const searchValue = search.trim().toLowerCase();
 
-      const matchesGender =
-        gender === "all" || shoe.gender === gender;
+    if (searchValue) {
+      result = result.filter((shoe) =>
+        `${shoe.title || ""} ${shoe.brand || ""} ${shoe.category || ""}`
+          .toLowerCase()
+          .includes(searchValue)
+      );
+    }
 
-      return matchesSearch && matchesGender;
-    });
+    if (gender !== "all") {
+      result = result.filter(
+        (shoe) => shoe.gender.toLowerCase() === gender
+      );
+    }
 
     if (sort === "low") {
       result.sort((a, b) => a.price - b.price);
     } else if (sort === "high") {
       result.sort((a, b) => b.price - a.price);
     } else if (sort === "rating") {
-      result.sort((a, b) => b.rating - a.rating);
+      result.sort(
+        (a, b) => Number(b.rating || 0) - Number(a.rating || 0)
+      );
     }
 
     return result;
   }, [products, search, gender, sort]);
 
+  // Normalize product for details and cart
+  const getProductData = (shoe) => ({
+    ...shoe,
+    id: shoe.id,
+    name: shoe.title || "Shoes",
+    image: shoe.thumbnail || FALLBACK_IMAGE,
+    price: shoe.price
+  });
+
+  // Add to cart
   const handleAddToCart = (shoe) => {
-    if (typeof addToCart === "function") {
-      addToCart(shoe);
+    if (typeof addToCart !== "function") {
+      setCartMessage("Cart is currently unavailable.");
+      return;
     }
+
+    addToCart(getProductData(shoe));
+    setCartMessage(`${shoe.title} added to your cart.`);
+  };
+
+  // Clear filters
+  const clearFilters = () => {
+    setSearch("");
+    setGender("all");
+    setSort("default");
   };
 
   return (
     <>
       <Navbar />
 
-      {/* Shoes Hero */}
+      {/* HERO SECTION */}
       <section className="shoes-hero">
-        <div className="container">
+        <div className="container shoes-hero-content">
+
           <span className="shoes-hero-badge">
-            NOVAMART FOOTWEAR
+            NOVAMART FOOTWEAR COLLECTION
           </span>
 
-          <h1>Find Your Perfect Shoes</h1>
+          <h1>
+            Step Into
+            <span> Your Style</span>
+          </h1>
 
           <p>
-            Discover stylish, comfortable and sporty footwear.
+            Explore stylish, comfortable and versatile footwear
+            for every step of your journey.
           </p>
 
-          <p>
-            Explore our men's and women's collections.
-          </p>
+          <a href="#shoes-products" className="shoes-hero-btn">
+            Explore Collection
+            <span>→</span>
+          </a>
 
-          <Link to="/shop" className="shoes-hero-btn">
-            Explore All Products
-          </Link>
+        </div>
+
+        <div className="shoes-hero-decoration" aria-hidden="true">
+          👟
         </div>
       </section>
 
-      <main className="container shoes-page">
+      <main className="container shoes-page" id="shoes-products">
 
-        {/* Heading */}
+        {/* PAGE HEADING */}
         <div className="shoes-heading">
           <div>
-            <h2>All Shoes</h2>
-            <p>Find your next favourite pair.</p>
+            <span className="shoes-section-label">
+              FIND YOUR PERFECT FIT
+            </span>
+
+            <h2>Explore Shoes</h2>
+
+            <p>
+              Discover footwear that matches your everyday style.
+            </p>
           </div>
 
           <span className="shoes-product-count">
@@ -144,24 +194,28 @@ function Shoes() {
           </span>
         </div>
 
-        {/* Search and filters */}
+        {/* FILTERS */}
         <div className="shoes-filters">
 
           <div className="shoes-search">
+            <span aria-hidden="true">⌕</span>
+
             <input
               type="search"
-              placeholder="Search shoes or brands..."
+              placeholder="Search shoes, brands..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setCartMessage("");
+              }}
               aria-label="Search shoes"
             />
-            <span>⌕</span>
           </div>
 
           <select
             value={gender}
             onChange={(e) => setGender(e.target.value)}
-            aria-label="Filter by gender"
+            aria-label="Filter shoes by gender"
           >
             <option value="all">All Shoes</option>
             <option value="men">Men's Shoes</option>
@@ -181,68 +235,75 @@ function Shoes() {
 
         </div>
 
-        {/* Loading */}
-        {loading && (
-          <div className="shoes-loading">
-            <div className="spinner-border text-primary"></div>
-            <p>Loading shoe collection...</p>
+        {/* CART MESSAGE */}
+        {cartMessage && (
+          <div className="shoes-cart-message" role="status">
+            <span>✓</span>
+            {cartMessage}
+            <Link to="/cart">View Cart →</Link>
           </div>
         )}
 
-        {/* Error */}
-        {error && (
-          <div className="alert alert-danger">
-            {error}
+        {/* LOADING */}
+        {loading && (
+          <div className="shoes-loading">
+            <div className="shoes-loader"></div>
+            <h3>Finding your perfect pair...</h3>
+            <p>Please wait while we load the collection.</p>
+          </div>
+        )}
+
+        {/* ERROR */}
+        {!loading && error && (
+          <div className="shoes-error">
+            <span>!</span>
+            <h3>Unable to load shoes</h3>
+            <p>{error}</p>
+
             <button
-              className="btn btn-outline-danger ms-3"
-              onClick={() => window.location.reload()}
+              type="button"
+              onClick={() => {
+                const controller = new AbortController();
+                loadShoes(controller.signal);
+              }}
             >
-              Retry
+              Try Again
             </button>
           </div>
         )}
 
-        {/* Products */}
-        {!loading && !error && (
+        {/* PRODUCTS */}
+        {!loading && !error && filteredShoes.length > 0 && (
           <div className="row g-4">
 
             {filteredShoes.map((shoe) => {
-              const productPrice = Math.round(shoe.price * 85);
+              const product = getProductData(shoe);
 
               return (
                 <div
                   className="col-6 col-md-4 col-lg-3"
                   key={shoe.id}
                 >
-                  <div className="shoes-product-card">
+                  <article className="shoes-product-card">
 
                     <Link
                       to={`/product/${shoe.id}`}
-                      state={{
-                        product: {
-                          ...shoe,
-                          id: shoe.id,
-                          name: shoe.title,
-                          image: shoe.thumbnail,
-                          price: productPrice
-                        }
-                      }}
+                      state={{ product }}
                       className="shoes-image-link"
                     >
                       <div className="shoes-image-wrapper">
 
                         <img
-                          src={shoe.thumbnail}
-                          alt={shoe.title}
+                          src={shoe.thumbnail || FALLBACK_IMAGE}
+                          alt={shoe.title || "Shoes"}
                           loading="lazy"
-                          onError={(e) => {
-                            e.currentTarget.src =
-                              "https://placehold.co/600x600?text=Image+Unavailable";
+                          onError={(event) => {
+                            event.currentTarget.src = FALLBACK_IMAGE;
                           }}
                         />
 
                         <span className="shoes-gender-badge">
-                          {shoe.gender === "men" ? "Men" : "Women"}
+                          {shoe.gender}
                         </span>
 
                       </div>
@@ -250,56 +311,44 @@ function Shoes() {
 
                     <div className="shoes-product-info">
 
-                      <p className="shoes-brand">
-                        {shoe.brand || "Footwear"}
-                      </p>
+                      <span className="shoes-brand">
+                        {shoe.brand || "NovaMart Footwear"}
+                      </span>
 
                       <h5>{shoe.title}</h5>
 
-                      <p className="shoes-rating">
-                        ⭐ {shoe.rating} / 5
-                      </p>
+                      <div className="shoes-rating">
+                        <span>★</span>
+                        {Number(shoe.rating || 0).toFixed(1)}
+                        <small>/ 5</small>
+                      </div>
 
                       <h4 className="shoes-price">
-                        ₹{productPrice.toLocaleString("en-IN")}
+                        ₹{shoe.price.toLocaleString("en-IN")}
                       </h4>
 
                       <div className="shoes-card-buttons">
 
                         <Link
                           to={`/product/${shoe.id}`}
-                          state={{
-                            product: {
-                              ...shoe,
-                              id: shoe.id,
-                              name: shoe.title,
-                              image: shoe.thumbnail,
-                              price: productPrice
-                            }
-                          }}
+                          state={{ product }}
                           className="shoes-view-btn"
                         >
-                          View Product
+                          View Details
                         </Link>
 
                         <button
                           type="button"
                           className="shoes-cart-btn"
-                          onClick={() => handleAddToCart({
-                            ...shoe,
-                            id: shoe.id,
-                            name: shoe.title,
-                            image: shoe.thumbnail,
-                            price: productPrice
-                          })}
+                          onClick={() => handleAddToCart(shoe)}
                         >
-                          🛒 Add to Cart
+                          Add to Cart
                         </button>
 
                       </div>
 
                     </div>
-                  </div>
+                  </article>
                 </div>
               );
             })}
@@ -307,21 +356,24 @@ function Shoes() {
           </div>
         )}
 
-        {/* Empty state */}
+        {/* EMPTY STATE */}
         {!loading && !error && filteredShoes.length === 0 && (
           <div className="shoes-empty">
+            <div className="shoes-empty-icon">👟</div>
+
             <h3>No Shoes Found</h3>
-            <p>Try searching for another shoe or brand.</p>
+
+            <p>
+              We couldn't find any shoes matching your search.
+              Try changing your filters.
+            </p>
 
             <button
+              type="button"
               className="shoes-reset-btn"
-              onClick={() => {
-                setSearch("");
-                setGender("all");
-                setSort("default");
-              }}
+              onClick={clearFilters}
             >
-              Show All Shoes
+              Clear Filters
             </button>
           </div>
         )}

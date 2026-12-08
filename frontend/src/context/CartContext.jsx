@@ -3,74 +3,92 @@ import React, {
   createContext,
   useContext,
   useEffect,
-  useState
+  useState,
+  useMemo,
+  useCallback,
 } from "react";
 
-const CartContext = createContext();
+const CartContext = createContext(null);
+
+const STORAGE_KEY = "novamart-cart";
+
+function getProductId(product) {
+  return product?._id ?? product?.id ?? null;
+}
+
+function normalizeProduct(product) {
+  const productId = getProductId(product);
+
+  if (productId === null || productId === undefined || productId === "") {
+    throw new Error("Product ID is missing.");
+  }
+
+  return {
+    ...product,
+    id: String(productId),
+    _id: String(productId),
+    price: Number(product.price) || 0,
+  };
+}
+
+function loadCart() {
+  try {
+    const savedCart = JSON.parse(
+      localStorage.getItem(STORAGE_KEY) || "[]"
+    );
+
+    if (!Array.isArray(savedCart)) return [];
+
+    return savedCart
+      .filter((item) => getProductId(item) !== null)
+      .map((item) => ({
+        ...normalizeProduct(item),
+        quantity: Math.max(1, Number(item.quantity) || 1),
+        size: item.size ?? null,
+      }));
+  } catch (error) {
+    console.error("Unable to load cart:", error);
+    return [];
+  }
+}
 
 export function CartProvider({ children }) {
+  const [cartItems, setCartItems] = useState(loadCart);
 
-  const [cartItems, setCartItems] = useState(() => {
-    try {
-      const savedCart = JSON.parse(
-        localStorage.getItem("novamart-cart") || "[]"
-      );
-
-      if (!Array.isArray(savedCart)) return [];
-
-      return savedCart.map((item) => {
-        const productId = item._id || item.id;
-
-        return {
-          ...item,
-          id: productId ? String(productId) : "",
-          _id: productId ? String(productId) : ""
-        };
-      }).filter((item) => item.id);
-
-    } catch {
-      return [];
-    }
-  });
-
+  // Save cart whenever it changes
   useEffect(() => {
-    localStorage.setItem(
-      "novamart-cart",
-      JSON.stringify(cartItems)
-    );
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify(cartItems)
+      );
+    } catch (error) {
+      console.error("Unable to save cart:", error);
+    }
   }, [cartItems]);
 
   // Add product to cart
-  const addToCart = (product, quantity = 1, size = null) => {
+  const addToCart = useCallback((product, quantity = 1, size = null) => {
+    const normalizedProduct = normalizeProduct(product);
 
-    const productId = product._id || product.id;
-
-    if (!productId) {
-      alert("Product ID is missing. Please refresh the products page.");
-      return;
-    }
-
-    const normalizedProduct = {
-      ...product,
-      id: String(productId),
-      _id: String(productId)
-    };
+    const productId = normalizedProduct.id;
+    const safeQuantity = Math.max(1, Number(quantity) || 1);
 
     setCartItems((currentItems) => {
-
       const existingItem = currentItems.find(
         (item) =>
-          String(item.id) === String(productId) &&
-          item.size === size
+          String(item.id) === productId &&
+          (item.size ?? null) === size
       );
 
       if (existingItem) {
         return currentItems.map((item) =>
-          String(item.id) === String(productId) &&
-          item.size === size
+          String(item.id) === productId &&
+          (item.size ?? null) === size
             ? {
                 ...item,
-                quantity: item.quantity + quantity
+                quantity:
+                  (Number(item.quantity) || 1) + safeQuantity,
               }
             : item
         );
@@ -80,63 +98,72 @@ export function CartProvider({ children }) {
         ...currentItems,
         {
           ...normalizedProduct,
-          quantity,
-          size
-        }
+          quantity: safeQuantity,
+          size,
+        },
       ];
     });
-  };
 
-  // Remove product
-  const removeFromCart = (id, size = null) => {
+    return true;
+  }, []);
+
+  // Remove product from cart
+  const removeFromCart = useCallback((id, size = null) => {
     setCartItems((currentItems) =>
       currentItems.filter(
         (item) =>
           !(
             String(item.id) === String(id) &&
-            item.size === size
+            (item.size ?? null) === size
           )
       )
     );
-  };
+  }, []);
 
-  // Update quantity
-  const updateQuantity = (id, size, quantity) => {
-
-    const safeQuantity = Math.max(
-      1,
-      Number(quantity) || 1
-    );
+  // Update product quantity
+  const updateQuantity = useCallback((id, size, quantity) => {
+    const safeQuantity = Math.max(1, Number(quantity) || 1);
 
     setCartItems((currentItems) =>
       currentItems.map((item) =>
         String(item.id) === String(id) &&
-        item.size === size
+        (item.size ?? null) === size
           ? {
               ...item,
-              quantity: safeQuantity
+              quantity: safeQuantity,
             }
           : item
       )
     );
-  };
+  }, []);
 
-  // Clear cart
-  const clearCart = () => {
+  // Clear entire cart
+  const clearCart = useCallback(() => {
     setCartItems([]);
-  };
+  }, []);
 
-  // Cart count
-  const cartCount = cartItems.reduce(
-    (total, item) => total + Number(item.quantity || 0),
-    0
+  // Total number of products
+  const cartCount = useMemo(
+    () =>
+      cartItems.reduce(
+        (total, item) =>
+          total + (Number(item.quantity) || 0),
+        0
+      ),
+    [cartItems]
   );
 
-  // Cart total
-  const cartTotal = cartItems.reduce(
-    (total, item) =>
-      total + Number(item.price || 0) * Number(item.quantity || 0),
-    0
+  // Total cart price
+  const cartTotal = useMemo(
+    () =>
+      cartItems.reduce(
+        (total, item) =>
+          total +
+          (Number(item.price) || 0) *
+            (Number(item.quantity) || 0),
+        0
+      ),
+    [cartItems]
   );
 
   const value = {
@@ -146,7 +173,7 @@ export function CartProvider({ children }) {
     addToCart,
     removeFromCart,
     updateQuantity,
-    clearCart
+    clearCart,
   };
 
   return (
@@ -157,7 +184,6 @@ export function CartProvider({ children }) {
 }
 
 export function useCart() {
-
   const context = useContext(CartContext);
 
   if (!context) {

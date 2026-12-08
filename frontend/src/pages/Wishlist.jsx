@@ -1,116 +1,260 @@
 
 import React, { useState } from "react";
+import { Link } from "react-router-dom";
+
 import Navbar from "../components/Navbar.jsx";
 import Footer from "../components/Footer.jsx";
+import { useWishlist } from "../context/WishlistContext.jsx";
+import { useCart } from "../context/CartContext.jsx";
+
+const FALLBACK_IMAGE =
+  "https://placehold.co/500x400?text=NovaMart+Product";
 
 function Wishlist() {
-  const [wishlist, setWishlist] = useState([
-    {
-      id: 1,
-      name: "Wireless Headphones",
-      price: 1499,
-      emoji: "🎧",
-      description: "Premium wireless sound experience.",
-    },
-    {
-      id: 2,
-      name: "Smart Watch",
-      price: 1999,
-      emoji: "⌚",
-      description: "Smart features for everyday life.",
-    },
-    {
-      id: 3,
-      name: "Running Shoes",
-      price: 2499,
-      emoji: "👟",
-      description: "Comfortable everyday footwear.",
-    },
-  ]);
+  const {
+    wishlist = [],
+    removeFromWishlist,
+    clearWishlist,
+  } = useWishlist();
 
-  const removeFromWishlist = (id) => {
-    setWishlist((items) =>
-      items.filter((item) => item.id !== id)
-    );
+  const { addToCart } = useCart();
+  const [message, setMessage] = useState("");
+
+  const getProductId = (product) =>
+    product?.id ?? product?._id;
+
+  const getProductName = (product) =>
+    product?.name || product?.title || "Product";
+
+  const getProductImage = (product) =>
+    product?.image ||
+    product?.thumbnail ||
+    product?.images?.[0] ||
+    FALLBACK_IMAGE;
+
+  const getProductPrice = (product) => {
+    const price = Number(product?.price ?? product?.displayed_price ?? 0);
+    return Number.isFinite(price) ? price : 0;
   };
 
-  const addToCart = (product) => {
-    alert(`${product.name} added to cart!`);
+  const handleAddToCart = (product) => {
+    setMessage("");
+
+    try {
+      if (typeof addToCart !== "function") {
+        throw new Error("Cart function is unavailable");
+      }
+
+      addToCart(product, 1, null);
+      setMessage(`${getProductName(product)} added to your cart.`);
+    } catch (error) {
+      console.error("Add to cart failed:", error);
+      setMessage("Unable to add this product to your cart.");
+    }
+  };
+
+  const handleRemove = (product) => {
+    const productId = getProductId(product);
+
+    if (productId === undefined || productId === null) {
+      setMessage("Unable to remove this product.");
+      return;
+    }
+
+    removeFromWishlist(productId);
+    setMessage(`${getProductName(product)} removed from wishlist.`);
+  };
+
+  const handleClearWishlist = () => {
+    clearWishlist();
+    setMessage("Your wishlist has been cleared.");
   };
 
   return (
     <>
       <Navbar />
 
-      <section className="wishlist-header">
-        <div className="container">
-          <h1>My Wishlist ❤️</h1>
-          <p>Your favourite products in one place.</p>
-        </div>
-      </section>
+      <main className="nm-wishlist-page">
+        <section className="nm-wishlist-hero">
+          <div className="container">
+            <span className="nm-wishlist-eyebrow">
+              YOUR PERSONAL COLLECTION
+            </span>
 
-      <section className="section-padding">
-        <div className="container">
+            <h1>
+              My Wishlist <span>♥</span>
+            </h1>
 
-          <div className="section-heading">
-            <h2>Saved Products</h2>
-            <p>{wishlist.length} products in your wishlist</p>
+            <p>
+              Keep the products you love together and find them
+              whenever you're ready to shop.
+            </p>
+
+            <div className="nm-wishlist-count">
+              <strong>{wishlist.length}</strong>
+              <span>
+                {wishlist.length === 1
+                  ? "Saved product"
+                  : "Saved products"}
+              </span>
+            </div>
           </div>
+        </section>
 
-          {wishlist.length === 0 ? (
-            <div className="empty-wishlist">
-              <div>💔</div>
-              <h3>Your wishlist is empty</h3>
-              <p>Save your favourite products to find them easily.</p>
-              <a href="/shop" className="btn btn-primary">
-                Explore Products
-              </a>
-            </div>
-          ) : (
-            <div className="row g-4">
-              {wishlist.map((product) => (
-                <div
-                  className="col-12 col-sm-6 col-lg-4"
-                  key={product.id}
+        <section className="nm-wishlist-content">
+          <div className="container">
+            <div className="nm-wishlist-toolbar">
+              <div>
+                <h2>Saved Products</h2>
+                <p>Your favourite NovaMart finds.</p>
+              </div>
+
+              {wishlist.length > 0 && (
+                <button
+                  type="button"
+                  className="nm-wishlist-clear"
+                  onClick={handleClearWishlist}
                 >
-                  <div className="wishlist-card">
-
-                    <div className="wishlist-image">
-                      {product.emoji}
-                    </div>
-
-                    <div className="wishlist-info">
-                      <h5>{product.name}</h5>
-
-                      <p>{product.description}</p>
-
-                      <h4>
-                        ₹{product.price.toLocaleString("en-IN")}
-                      </h4>
-
-                      <button
-                        className="btn btn-primary w-100 mb-2"
-                        onClick={() => addToCart(product)}
-                      >
-                        Add to Cart
-                      </button>
-
-                      <button
-                        className="btn btn-outline-danger w-100"
-                        onClick={() => removeFromWishlist(product.id)}
-                      >
-                        Remove from Wishlist
-                      </button>
-                    </div>
-
-                  </div>
-                </div>
-              ))}
+                  Clear Wishlist
+                </button>
+              )}
             </div>
-          )}
 
-        </div>
-      </section>
+            {message && (
+              <div
+                className="nm-wishlist-message"
+                role="status"
+                aria-live="polite"
+              >
+                <span>{message}</span>
+
+                <button
+                  type="button"
+                  onClick={() => setMessage("")}
+                  aria-label="Dismiss message"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
+            {wishlist.length === 0 ? (
+              <div className="nm-wishlist-empty">
+                <div className="nm-wishlist-empty-icon">♡</div>
+
+                <span className="nm-wishlist-empty-label">
+                  NOTHING SAVED YET
+                </span>
+
+                <h3>Your wishlist is waiting for favourites</h3>
+
+                <p>
+                  Explore NovaMart and save products you love.
+                  They'll appear here for easy access.
+                </p>
+
+                <Link
+                  to="/shop"
+                  className="nm-wishlist-shop-btn"
+                >
+                  Explore Products <span>→</span>
+                </Link>
+              </div>
+            ) : (
+              <div className="row g-4">
+                {wishlist.map((product, index) => {
+                  const productId = getProductId(product);
+                  const productName = getProductName(product);
+                  const price = getProductPrice(product);
+
+                  return (
+                    <div
+                      className="col-12 col-sm-6 col-lg-4"
+                      key={String(productId ?? `${productName}-${index}`)}
+                    >
+                      <article className="nm-wishlist-card">
+                        <div className="nm-wishlist-image-wrap">
+                          <Link
+                            to={`/product/${productId}`}
+                            className="nm-wishlist-image-link"
+                            aria-label={`View ${productName}`}
+                          >
+                            <img
+                              src={getProductImage(product)}
+                              alt={productName}
+                              className="nm-wishlist-image"
+                              loading="lazy"
+                              onError={(event) => {
+                                if (
+                                  event.currentTarget.src !== FALLBACK_IMAGE
+                                ) {
+                                  event.currentTarget.src = FALLBACK_IMAGE;
+                                }
+                              }}
+                            />
+                          </Link>
+
+                          <button
+                            type="button"
+                            className="nm-wishlist-remove-icon"
+                            onClick={() => handleRemove(product)}
+                            aria-label={`Remove ${productName} from wishlist`}
+                            title="Remove from wishlist"
+                          >
+                            ×
+                          </button>
+                        </div>
+
+                        <div className="nm-wishlist-info">
+                          {product.category && (
+                            <span className="nm-wishlist-category">
+                              {product.category}
+                            </span>
+                          )}
+
+                          <Link
+                            to={`/product/${productId}`}
+                            className="nm-wishlist-product-link"
+                          >
+                            <h3>{productName}</h3>
+                          </Link>
+
+                          <p className="nm-wishlist-description">
+                            {product.description ||
+                              "Discover this product at NovaMart."}
+                          </p>
+
+                          <div className="nm-wishlist-price">
+                            ₹{price.toLocaleString("en-IN")}
+                          </div>
+
+                          <div className="nm-wishlist-actions">
+                            <button
+                              type="button"
+                              className="nm-wishlist-cart-btn"
+                              onClick={() => handleAddToCart(product)}
+                            >
+                              Add to Cart
+                            </button>
+
+                            <button
+                              type="button"
+                              className="nm-wishlist-remove-btn"
+                              onClick={() => handleRemove(product)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      </main>
 
       <Footer />
     </>
